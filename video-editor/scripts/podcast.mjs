@@ -4,6 +4,7 @@
 //
 //   node podcast.mjs init    <projectDir>             write podcast.json / cuts.json / reels.json
 //   node podcast.mjs script  <projectDir>             readable timestamped transcript -> assets/transcript.txt
+//   node podcast.mjs scan    <projectDir> [n]         contact sheet of n frames across the video -> renders/scan.png
 //   node podcast.mjs frame   <projectDir> [sec]       preview the split-screen framing -> renders/layout.png
 //   node podcast.mjs youtube <projectDir>             apply cuts.json -> exports/<name>-youtube.mp4
 //   node podcast.mjs reels   <projectDir> [id…]       build + render reels.json -> exports/<name>-reel-<id>.mp4
@@ -213,6 +214,33 @@ function stackFilter(src, cfg, vin = "v", vout = "vs") {
   return `[${vin}]split=2[top0][bot0];[top0]${cropFor(cfg.top, src)}[top];[bot0]${cropFor(cfg.bottom, src)}[bot];[top][bot]vstack=inputs=2[${vout}]`;
 }
 
+// Contact sheet of frames spread across the whole video, to check what the
+// footage actually shows (are both faces in frame? is the camera handheld?)
+// before choosing a reel layout. Works on raw footage, before `vid prep`.
+function cmdScan(n = "24") {
+  let file = EDIT;
+  if (!existsSync(file)) {
+    const raw = spawnSync("sh", ["-c", `ls -t "${P("raw")}"/*.{mp4,MP4,mov,MOV,m4v,mkv,webm} 2>/dev/null | head -1`], { encoding: "utf8" }).stdout.trim();
+    if (!raw) throw new Error("no footage — put the video in raw/ or run vid prep");
+    file = raw;
+  }
+  const { dur } = probe(file);
+  const count = Math.max(4, Math.min(48, +n));
+  const cols = 6;
+  const outDir = P("renders", "scan");
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  const times = [];
+  for (let i = 0; i < count; i++) {
+    const t = (dur * (i + 0.5)) / count;
+    times.push(t);
+    ffmpeg(["-ss", t.toFixed(2), "-i", file, "-frames:v", "1", "-vf", "scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2", P("renders", "scan", `${String(i).padStart(2, "0")}.png`)], { quiet: true });
+  }
+  ffmpeg(["-framerate", "1", "-i", join(outDir, "%02d.png"), "-vf", `tile=${cols}x${Math.ceil(count / cols)}:padding=6:color=white`, "-frames:v", "1", P("renders", "scan.png")], { quiet: true });
+  console.log(`renders/scan.png — ${count} frames across ${fmt(dur)} of ${basename(file)}, left-to-right, top-to-bottom:`);
+  console.log(times.map((t, i) => `#${i + 1} ${fmt(t)}`).join("  "));
+}
+
 function cmdFrame(t = "30") {
   need(EDIT, "run vid prep first");
   const src = probe(EDIT);
@@ -375,6 +403,7 @@ try {
   if (cmd === "init") cmdInit();
   else if (cmd === "script") cmdScript();
   else if (cmd === "frame") cmdFrame(rest[0]);
+  else if (cmd === "scan") cmdScan(rest[0]);
   else if (cmd === "youtube") cmdYoutube();
   else if (cmd === "reels") cmdReels(rest);
   else throw new Error(`unknown podcast command "${cmd}"`);

@@ -28,14 +28,24 @@ Also record preferences the user states ("I like 2-word captions", "always keep 
 - Run `bin/vid transcribe <name>` in the background. It takes a while for long episodes. Use `--model medium.en` if `small.en` mishears a lot (road noise, two voices). Skim the transcript for garbage before going on.
 - `bin/vid podcast init <name>` and `bin/vid podcast script <name>` → `assets/transcript.txt` (timestamped lines).
 
-## 2. Framing (do this before picking reels)
+## 2. Scan the footage (before any layout decision)
+- `bin/vid podcast scan <name> 24` → `renders/scan.png`, 24 frames spread across the whole video. It works on raw footage, so run it before `prep` to catch problems early. READ the image.
+- Note for each frame: are both faces visible? Is the camera handheld or mounted? Is it pointed at something useless (floor, console, a thumb)?
+- **Both faces visible in most frames** → continue to framing (step 3).
+- **Otherwise** → stop and show the user what you saw, then offer reel layouts that fit the footage:
+  - (a) Captions-first: the best available footage, center-cropped to fill 9:16, with large captions and speaker names.
+  - (b) Split screen only where both faces are visible: pick reel moments from those stretches.
+  - (c) Re-shoot tip for next time: phone mounted on the dash or windshield, landscape, 0.5x lens, both faces in frame.
+  - Record the user's choice as a lesson.
+
+## 3. Framing (do this before picking reels)
 - `bin/vid podcast frame <name> 60` → `renders/source.png` (full frame) and `renders/layout.png` (the reel framing). Read both images.
 - Ask the user once which person is them. The user goes on TOP, the guest on the BOTTOM. Edit `podcast.json`:
   - `top.cx` / `bottom.cx`: horizontal center of each person (0–1 of frame width). `cy` is the vertical center. `zoom` > 1 punches in. Each half needs a 1080:960 crop, so with zoom 1 a crop is about 63% of the frame width. If the two people sit close together, their crops will overlap; that's fine.
   - `top.label` / `bottom.label`: names, for your own notes.
 - Re-run `frame` until both faces are centered with headroom. Check a second timestamp too, because people lean in cars.
 
-## 3. YouTube cut
+## 4. YouTube cut
 Read `assets/transcript.txt` in full (in chunks for long episodes). Propose cuts as a table: `start–end | quote | reason`. Good reasons:
 - false starts, stumbles, "wait, let me say that again"
 - long tangents that go nowhere, dead air, eating or driving chatter ("turn left here")
@@ -46,7 +56,7 @@ Be conservative. This is minimal editing, so leave ordinary "um"s and the natura
 - `bin/vid podcast youtube <name>` → `exports/<name>-youtube.mp4` (−14 LUFS) + thumbnail candidate.
 - Spot-check the audio around 2–3 cuts with `bin/vid frames`, or by playing the file.
 
-## 4. Reels
+## 5. Reels
 Pick 3–8 moments, each 20–60s, that:
 - start strong (first sentence makes sense with no context: a claim, a question, a story opener)
 - have a payoff (punchline, insight, strong opinion) and end right after it

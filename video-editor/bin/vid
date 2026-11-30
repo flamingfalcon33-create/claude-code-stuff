@@ -66,6 +66,7 @@ SETUP
 PODCAST FORMAT (landscape two-shot -> YouTube episode + vertical reels)
   vid podcast init <name>         Create podcast.json (framing/captions), cuts.json, reels.json
   vid podcast script <name>       Timestamped readable transcript -> assets/transcript.txt
+  vid podcast scan <name> [n]     Contact sheet of n frames across the video -> renders/scan.png
   vid podcast frame <name> [sec]  Preview reel framing -> renders/layout.png
   vid podcast youtube <name>      Remove cuts.json ranges -> exports/<name>-youtube.mp4
   vid podcast reels <name> [id…]  Split-screen captioned reels -> exports/<name>-reel-<id>.mp4
