@@ -7,6 +7,20 @@ description: Run the full video pipeline in this folder — pull a recording fro
 
 Everything runs through `bin/vid` from the `video-editor/` folder. Each step writes into `projects/<name>/`. Run `bin/vid help` for flags.
 
+## Before you start: read LESSONS.md
+Read `LESSONS.md` in this skill's folder first. It holds rules learned from past mistakes, and they override anything below.
+
+`bin/vid` lives at `/Users/zackmckeever1/Desktop/Business/Claude Code Stuff/video-editor/bin/vid`. Run it from that `video-editor/` folder (or use the full path).
+
+## Learning loop (do this every time; it is part of the job)
+Whenever the user corrects you ("no, that cut was wrong", "my face is cropped", "don't cut that kind of thing"), or a command fails or produces a bad result:
+1. Fix it.
+2. Right away, add a dated rule to the top of `LESSONS.md`: the rule in bold, then what happened.
+3. If the fix belongs in the process, also update this SKILL.md or the script (`bin/vid`, `scripts/*.mjs`) so it can't happen again. A rule in code beats a rule in prose.
+4. Commit with a message like `Lesson: snap cuts to word gaps` and push.
+Also record preferences the user states ("I like 2-word captions", "always keep the swearing"). Taste counts as a lesson too. For podcast taste, update the defaults in `podcast.json` / `scripts/podcast.mjs`.
+
+
 ## 0. Brief
 Ask (once, briefly) for anything you can't infer: format (16:9 YouTube vs 9:16 Shorts), goal/CTA, vibe, music mood. Create the project with `bin/vid new <name> [--vertical]` and fill in `projects/<name>/BRIEF.md`. Tick the status boxes in BRIEF.md as steps finish.
 

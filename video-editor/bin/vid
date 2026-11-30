@@ -131,6 +131,20 @@ cmd_setup() {
     red "  kit not found at $KIT_DIR — installing from HeyGen instead"
     (cd "$ROOT" && npx --yes skills add heygen-com/hyperframes --yes) || red "  skill install failed; see README"
   fi
+  # Link every skill into ~/.claude/skills so /podcast-edit, /edit-video and
+  # /hyperframes work in any Claude Code session, wherever it is opened.
+  # Links (not copies): edits + lessons land in this repo and get committed.
+  mkdir -p "$HOME/.claude/skills"
+  for s in "$ROOT"/.claude/skills/*/; do
+    local name; name="$(basename "$s")"
+    local link="$HOME/.claude/skills/$name"
+    if [[ -e "$link" && ! -L "$link" ]]; then
+      red "  skipped /$name — ~/.claude/skills/$name already exists and is not a link"
+      continue
+    fi
+    ln -sfn "${s%/}" "$link"
+    green "  linked /$name -> ~/.claude/skills/$name"
+  done
   echo
   green "Setup done. Next: README step 3 (connect Tella + Epidemic Sound to Claude Code)."
 }

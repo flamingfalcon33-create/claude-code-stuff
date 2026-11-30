@@ -12,6 +12,8 @@ GitHub: https://github.com/flamingfalcon33-create/claude-code-stuff
 - Commit messages must be clean and descriptive: imperative mood, short subject line (e.g. `Add AI opponent to tictactoe`), no filler.
 - Stage files specifically by name rather than `git add .`.
 
+**Learning loop — required:** when the user corrects you or something goes wrong in video work, add a dated rule to the relevant `video-editor/.claude/skills/<skill>/LESSONS.md` right away. Bake the fix into the skill or the scripts where possible, then commit and push. Read LESSONS.md before running a skill. The skills are linked into `~/.claude/skills` by `video-editor/bin/vid setup`, so they work in every session.
+
 ## Project Structure
 
 This is a single-file web project. Each game or tool lives as a standalone `.html` file with all CSS and JS inlined — no build step, no dependencies, no package manager.

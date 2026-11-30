@@ -7,6 +7,20 @@ description: Edit a landscape two-person podcast (e.g. filmed in a car) into (1)
 
 Style is deliberately bare-bones: no motion graphics, no music, no zooms. The YouTube version is the full conversation minus the bad moments. Each reel is the two people stacked vertically, with captions on the seam between them and an optional one-line hook at the top. Everything goes through `bin/vid` (run it from `video-editor/`).
 
+## Before you start: read LESSONS.md
+Read `LESSONS.md` in this skill's folder first. It holds rules learned from past mistakes, and they override anything below.
+
+`bin/vid` lives at `/Users/zackmckeever1/Desktop/Business/Claude Code Stuff/video-editor/bin/vid`. Run it from that `video-editor/` folder (or use the full path).
+
+## Learning loop (do this every time; it is part of the job)
+Whenever the user corrects you ("no, that cut was wrong", "my face is cropped", "don't cut that kind of thing"), or a command fails or produces a bad result:
+1. Fix it.
+2. Right away, add a dated rule to the top of `LESSONS.md`: the rule in bold, then what happened.
+3. If the fix belongs in the process, also update this SKILL.md or the script (`bin/vid`, `scripts/*.mjs`) so it can't happen again. A rule in code beats a rule in prose.
+4. Commit with a message like `Lesson: snap cuts to word gaps` and push.
+Also record preferences the user states ("I like 2-word captions", "always keep the swearing"). Taste counts as a lesson too. For podcast taste, update the defaults in `podcast.json` / `scripts/podcast.mjs`.
+
+
 ## 1. Ingest
 - Ask where the file is if you don't know. If it's in Tella, use `bin/vid tella pull`.
 - `bin/vid new <name>` (16:9, because the YouTube version stays landscape), then copy the file into `projects/<name>/raw/`.
