@@ -63,6 +63,13 @@ SETUP
   vid render <name> [draft|standard|high]
   vid frames <name> <sec> [sec…]  Pull still frames from the latest render to eyeball
 
+PODCAST FORMAT (landscape two-shot -> YouTube episode + vertical reels)
+  vid podcast init <name>         Create podcast.json (framing/captions), cuts.json, reels.json
+  vid podcast script <name>       Timestamped readable transcript -> assets/transcript.txt
+  vid podcast frame <name> [sec]  Preview reel framing -> renders/layout.png
+  vid podcast youtube <name>      Remove cuts.json ranges -> exports/<name>-youtube.mp4
+  vid podcast reels <name> [id…]  Split-screen captioned reels -> exports/<name>-reel-<id>.mp4
+
 6. FINISH (FFmpeg)
   vid finish <name> [--music-db -18] [--no-duck] [--lufs -14]
                                   Mix music under the voice (auto-ducking), normalize
@@ -249,13 +256,18 @@ cmd_prep() {
 
 cmd_transcribe() {
   local d; d="$(project_dir "${1:-}")"
+  local model="small.en"
+  [[ "${2:-}" == "--model" ]] && model="${3:-small.en}"
   [[ -f "$d/assets/edit.mp4" ]] || die "run vid prep first"
-  (cd "$d" && npx --yes hyperframes transcribe assets/edit.mp4 --model small.en --json)
-  # The CLI writes the transcript next to the project; normalize its name.
-  local out; out="$(ls -t "$d"/*.json "$d"/assets/*.json 2>/dev/null | grep -v -e meta.json -e hyperframes.json -e transcript.json | head -1 || true)"
-  [[ -n "$out" ]] && mv "$out" "$d/assets/transcript.json"
-  [[ -f "$d/assets/transcript.json" ]] || die "transcript not found — check the output above"
-  green "assets/transcript.json ready (word-level timings for captions and scene cues)"
+  bold "Transcribing with whisper $model (first run downloads the model)…"
+  rm -f "$d/transcript.json" "$d/assets/transcript.json"
+  # The CLI streams JSON progress (on stdout+stderr) and writes transcript.json
+  # next to the input file, i.e. assets/transcript.json.
+  (cd "$d" && npx --yes hyperframes transcribe assets/edit.mp4 --model "$model" --json 2>&1) \
+    | node -e 'let n=0;require("readline").createInterface({input:process.stdin}).on("line",l=>{try{const j=JSON.parse(l);if(j.type==="words"){n+=j.words.length;process.stdout.write(`\r  ${n} words, through ${j.through}s   `)}else if(j.ok===false)console.error("\n"+l)}catch{console.log(l)}}).on("close",()=>console.log())'
+  [[ -f "$d/transcript.json" ]] && mv "$d/transcript.json" "$d/assets/transcript.json"
+  [[ -f "$d/assets/transcript.json" ]] || die "transcription failed — check the output above"
+  green "assets/transcript.json ready ($(node -p "require('$d/assets/transcript.json').length") words)"
 }
 
 # ---------------------------------------------------------------- music
@@ -356,5 +368,9 @@ case "$CMD" in
   render) cmd_render "$@" ;;
   frames) cmd_frames "$@" ;;
   finish) cmd_finish "$@" ;;
+  podcast)
+    sub="${1:-}"; shift || true
+    d="$(project_dir "${1:-}")"; shift || true
+    node "$SCRIPTS/podcast.mjs" "$sub" "$d" "$@" ;;
   *) die "unknown command '$CMD' — run vid help" ;;
 esac

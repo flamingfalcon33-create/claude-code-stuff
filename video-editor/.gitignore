@@ -21,3 +21,5 @@ projects/*/assets/*.mp3
 .claude/skills/short-form-video/
 .claude/skills/website-to-hyperframes/
 MOTION_PHILOSOPHY.md
+projects/*/reels/*/assets/
+projects/*/reels/*/renders/

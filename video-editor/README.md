@@ -88,6 +88,39 @@ Claude follows the `/edit-video` playbook. It asks you a few questions, pulls th
 
 ---
 
+## Podcast format (landscape two-shot → YouTube + vertical reels)
+
+For conversations filmed in one landscape shot (like two people in a car). From one recording you get:
+- **A YouTube episode:** the full conversation, with the bad moments cut out. No other editing.
+- **Several vertical reels (9:16):** you on the top half, your guest on the bottom half, word-by-word captions on the line between you, and an optional one-line hook at the top.
+
+The easy way: open Claude Code in `video-editor/` and say
+> **Use /podcast-edit on ~/Movies/car-podcast.mp4**
+
+Claude grabs a frame and asks which person is you, then lines up the framing. Next it reads the transcript and suggests cuts, which you approve, and builds the YouTube version. Last, it suggests reel moments with hook lines, which you approve, and renders them.
+
+By hand:
+```bash
+bin/vid new car-ep1
+cp ~/Movies/car-podcast.mp4 projects/car-ep1/raw/
+bin/vid prep car-ep1 --min 1.0          # gentle: only trims pauses over 1s
+bin/vid transcribe car-ep1              # add --model medium.en for noisy audio
+bin/vid podcast init car-ep1
+bin/vid podcast script car-ep1          # -> assets/transcript.txt, for picking moments
+bin/vid podcast frame car-ep1 60        # check framing; edit podcast.json top/bottom cx
+# list bad moments in cuts.json and reel moments in reels.json, then:
+bin/vid podcast youtube car-ep1         # -> exports/car-ep1-youtube.mp4
+bin/vid podcast reels car-ep1           # -> exports/car-ep1-reel-<id>.mp4
+```
+
+| File | What it controls |
+|---|---|
+| `podcast.json` | Who's on top/bottom and where each crop sits (`cx`, `cy`, `zoom`), caption font/size/colors, words per caption, hook on/off |
+| `cuts.json` | Ranges to remove (`start`, `end` in seconds). Applied to the YouTube cut **and** every reel. Cut points snap to gaps between words, so no word gets clipped |
+| `reels.json` | One entry per reel: `id`, `start`, `end`, `hook` |
+
+---
+
 ## Editing a video by hand
 
 ```bash
