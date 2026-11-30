@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=__W__, height=__H__" />
+    <title>__NAME__</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=block"
+      rel="stylesheet"
+    />
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body {
+        width: __W__px;
+        height: __H__px;
+        overflow: hidden;
+        background: #05080f;
+        font-family: "Inter", sans-serif;
+        color: #fff;
+      }
+      /* GSAP animates this wrapper, never the <video> itself (that freezes frames). */
+      #face-wrapper {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        transform-origin: 50% 50%;
+      }
+      #face-video {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        filter: contrast(1.05) saturate(1.06);
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="10"
+      data-width="__W__"
+      data-height="__H__"
+    >
+      <!-- Edited footage from `vid prep`. Video is muted; its sound plays
+           through the separate <audio> below so the mixer can hear it. -->
+      <div id="face-wrapper">
+        <video
+          id="face-video"
+          data-start="0"
+          data-duration="10"
+          data-track-index="0"
+          src="assets/edit.mp4"
+          muted
+          playsinline
+        ></video>
+      </div>
+      <audio
+        id="face-audio"
+        data-start="0"
+        data-duration="10"
+        data-track-index="2"
+        data-volume="1"
+        src="assets/edit.mp4"
+      ></audio>
+
+      <!-- Scenes go here: one sub-composition per beat, e.g.
+      <div id="scene-1" data-composition-id="scene-1-hook"
+           data-composition-src="compositions/01-hook.html"
+           data-start="0" data-duration="3" data-track-index="4"
+           data-width="__W__" data-height="__H__"></div>
+      Music is NOT added here: `vid finish` mixes it with auto-ducking. -->
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const DUR = 10; // footage length in seconds (updated by `vid prep`)
+      const tl = gsap.timeline({ paused: true });
+      // Slow push-in on the footage so static shots feel alive.
+      tl.fromTo("#face-wrapper", { scale: 1 }, { scale: 1.03, duration: DUR, ease: "none" }, 0);
+      // Pads the timeline to the full footage length.
+      tl.set({}, {}, DUR);
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

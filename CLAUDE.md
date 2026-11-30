@@ -21,6 +21,8 @@ To run any file, open it directly in a browser.
 ## Current Files
 
 - `tictactoe.html` — Two-player Tic Tac Toe with score tracking, win highlighting, and a dark theme.
+- `video-editor/` — Video editing pipeline (Tella → FFmpeg → HyperFrames → Epidemic Sound), driven by `video-editor/bin/vid`. Has its own `README.md` (setup guide) and `CLAUDE.md`. Media files are gitignored.
+- `hyperframes-student-kit/` — Separate clone of the HyperFrames kit (gitignored). `vid setup` copies its skills into `video-editor/`.
 
 ## Architecture: tictactoe.html
 

@@ -1,0 +1,23 @@
+.env
+.DS_Store
+node_modules/
+
+# Media is big and lives on disk only — compositions (HTML) are versioned.
+projects/*/raw/
+projects/*/renders/
+projects/*/exports/
+projects/*/assets/*.mp4
+projects/*/assets/*.mov
+projects/*/assets/*.wav
+projects/*/assets/*.m4a
+projects/*/assets/*.mp3
+
+# Copied in from the HyperFrames kit by `vid setup`
+.claude/skills/gsap/
+.claude/skills/hyperframes/
+.claude/skills/hyperframes-cli/
+.claude/skills/hyperframes-registry/
+.claude/skills/make-a-video/
+.claude/skills/short-form-video/
+.claude/skills/website-to-hyperframes/
+MOTION_PHILOSOPHY.md

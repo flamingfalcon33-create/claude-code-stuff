@@ -1,0 +1,360 @@
+#!/usr/bin/env bash
+# vid — one command for the whole video pipeline:
+#   Tella (record) -> FFmpeg (clean up) -> HyperFrames (motion graphics)
+#   -> Epidemic Sound (music) -> FFmpeg (mix, loudness, export)
+#
+# Run `vid help` for the list of commands.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECTS="$ROOT/projects"
+SCRIPTS="$ROOT/scripts"
+KIT_DEFAULT="$ROOT/../hyperframes-student-kit"
+
+# Load .env (TELLA_API_KEY, KIT_DIR, ...) without exporting comments/blank lines.
+if [[ -f "$ROOT/.env" ]]; then
+  set -a; # shellcheck disable=SC1091
+  source "$ROOT/.env"; set +a
+fi
+KIT_DIR="${KIT_DIR:-$KIT_DEFAULT}"
+
+red()   { printf '\033[31m%s\033[0m\n' "$*"; }
+green() { printf '\033[32m%s\033[0m\n' "$*"; }
+bold()  { printf '\033[1m%s\033[0m\n' "$*"; }
+die()   { red "error: $*" >&2; exit 1; }
+
+project_dir() {
+  [[ -n "${1:-}" ]] || die "missing project name (e.g. vid $CMD my-video)"
+  local d="$PROJECTS/$1"
+  [[ -d "$d" ]] || die "no project '$1' — create it with: vid new $1"
+  echo "$d"
+}
+
+duration() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1"; }
+
+cmd_help() {
+  cat <<'EOF'
+vid — video editing pipeline (Tella + FFmpeg + HyperFrames + Epidemic Sound)
+
+SETUP
+  vid setup                       Check tools, create .env, install HyperFrames skills
+  vid doctor                      Re-run the tool checks only
+
+1. START A PROJECT
+  vid new <name> [--vertical]     Create projects/<name> (16:9 by default, 9:16 with --vertical)
+
+2. GET FOOTAGE FROM TELLA
+  vid tella list [--limit N]      List your Tella videos (id, name, date)
+  vid tella pull <name> <videoId> [--raw] [--4k]
+                                  Export from Tella and download into the project
+
+3. CLEAN IT UP (FFmpeg)
+  vid prep <name> [file] [--keep-silence] [--noise -35] [--min 0.4]
+                                  Normalize, level the voice, cut dead air -> assets/edit.mp4
+  vid transcribe <name>           Word-level transcript -> assets/transcript.json
+
+4. MUSIC (Epidemic Sound)
+  vid music <name> <audio-file>   Import a track you downloaded -> assets/music.m4a
+                                  (or ask Claude: "find upbeat music for <name> on Epidemic Sound")
+
+5. MOTION GRAPHICS (HyperFrames)
+  vid preview <name>              Open HyperFrames Studio with live reload
+  vid lint <name>                 Check the composition for errors
+  vid render <name> [draft|standard|high]
+  vid frames <name> <sec> [sec…]  Pull still frames from the latest render to eyeball
+
+6. FINISH (FFmpeg)
+  vid finish <name> [--music-db -18] [--no-duck] [--lufs -14]
+                                  Mix music under the voice (auto-ducking), normalize
+                                  loudness, write exports/<name>.mp4 + thumbnail
+EOF
+}
+
+# ---------------------------------------------------------------- setup
+check_tools() {
+  local ok=1
+  for t in ffmpeg ffprobe node npx; do
+    if command -v "$t" >/dev/null; then green "  ✔ $t"; else red "  ✘ $t missing"; ok=0; fi
+  done
+  if command -v node >/dev/null; then
+    local major; major="$(node -p 'process.versions.node.split(".")[0]')"
+    if (( major >= 22 )); then green "  ✔ node $major (needs 22+)"; else red "  ✘ node $major — HyperFrames needs 22+"; ok=0; fi
+  fi
+  if [[ -f "$ROOT/.env" ]] && grep -q '^TELLA_API_KEY=.\+' "$ROOT/.env"; then
+    green "  ✔ TELLA_API_KEY set"
+  else
+    red "  ✘ TELLA_API_KEY not set in video-editor/.env (only needed for 'vid tella')"
+  fi
+  if [[ -n "${EPIDEMIC_SOUND_MCP_API_KEY:-}" ]]; then
+    green "  ✔ EPIDEMIC_SOUND_MCP_API_KEY exported"
+  else
+    red "  ✘ EPIDEMIC_SOUND_MCP_API_KEY not exported (only needed for Claude's music search)"
+  fi
+  (( ok )) || return 1
+}
+
+cmd_doctor() {
+  bold "Tools"; check_tools || true
+  bold "HyperFrames"; (cd "$ROOT" && npx --yes hyperframes doctor) || true
+}
+
+cmd_setup() {
+  bold "1/3 Checking tools"
+  check_tools || red "Install the missing tools above (see README step 1), then re-run vid setup."
+
+  bold "2/3 Config"
+  if [[ ! -f "$ROOT/.env" ]]; then
+    cp "$ROOT/.env.example" "$ROOT/.env"
+    green "  created video-editor/.env — open it and paste your Tella API key"
+  else
+    green "  .env already exists"
+  fi
+
+  bold "3/3 HyperFrames skills for Claude Code"
+  mkdir -p "$ROOT/.claude/skills"
+  if [[ -d "$KIT_DIR/.claude/skills" ]]; then
+    for s in "$KIT_DIR"/.claude/skills/*/; do
+      local name; name="$(basename "$s")"
+      rm -rf "$ROOT/.claude/skills/$name"
+      cp -R "$s" "$ROOT/.claude/skills/$name"
+      green "  installed /$name"
+    done
+    cp "$KIT_DIR/MOTION_PHILOSOPHY.md" "$ROOT/MOTION_PHILOSOPHY.md" 2>/dev/null || true
+  else
+    red "  kit not found at $KIT_DIR — installing from HeyGen instead"
+    (cd "$ROOT" && npx --yes skills add heygen-com/hyperframes --yes) || red "  skill install failed; see README"
+  fi
+  echo
+  green "Setup done. Next: README step 3 (connect Tella + Epidemic Sound to Claude Code)."
+}
+
+# ---------------------------------------------------------------- new
+cmd_new() {
+  local name="${1:-}"; shift || true
+  [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "use a kebab-case name, e.g. vid new product-demo"
+  local w=1920 h=1080
+  [[ "${1:-}" == "--vertical" ]] && { w=1080; h=1920; }
+  local d="$PROJECTS/$name"
+  [[ -e "$d" ]] && die "project '$name' already exists"
+  mkdir -p "$d"/{assets,compositions/components,renders,exports,raw}
+
+  cat > "$d/hyperframes.json" <<'EOF'
+{
+  "$schema": "https://hyperframes.heygen.com/schema/hyperframes.json",
+  "registry": "https://raw.githubusercontent.com/heygen-com/hyperframes/main/registry",
+  "paths": {
+    "blocks": "compositions",
+    "components": "compositions/components",
+    "assets": "assets"
+  }
+}
+EOF
+  cat > "$d/meta.json" <<EOF
+{
+  "id": "$name",
+  "name": "$name",
+  "createdAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "width": $w,
+  "height": $h,
+  "fps": 30
+}
+EOF
+  cat > "$d/BRIEF.md" <<EOF
+# $name
+
+- **Format:** ${w}x${h}, 30fps
+- **Goal:** (what should a viewer do/feel after watching?)
+- **Audience / platform:** (YouTube, Shorts, LinkedIn, ...)
+- **Style:** (calm tutorial / high-energy hype / corporate ...)
+- **Music mood:** (e.g. upbeat lo-fi, 100–120 BPM, no vocals)
+- **Must include:** (logo, CTA, lower thirds, captions, charts ...)
+
+## Status
+- [ ] Footage pulled from Tella   (vid tella pull $name <id>)
+- [ ] Cleaned                     (vid prep $name)
+- [ ] Transcribed                 (vid transcribe $name)
+- [ ] Music picked                (Epidemic Sound -> vid music $name <file>)
+- [ ] Motion graphics built       (Claude + /hyperframes, vid preview $name)
+- [ ] Rendered + finished         (vid render $name && vid finish $name)
+EOF
+  # Starter composition: edited footage full-frame with its voice on a separate
+  # audio track (HyperFrames render contract). Claude builds scenes on top.
+  sed -e "s/__W__/$w/g" -e "s/__H__/$h/g" -e "s/__NAME__/$name/g" \
+    "$ROOT/templates/index.html" > "$d/index.html"
+  green "Created projects/$name (${w}x${h})"
+  echo "Next: vid tella pull $name <videoId>   (find ids with: vid tella list)"
+}
+
+# ---------------------------------------------------------------- tella
+cmd_tella() {
+  local sub="${1:-}"; shift || true
+  case "$sub" in
+    list) node "$SCRIPTS/tella.mjs" list "$@" ;;
+    pull)
+      local d; d="$(project_dir "${1:-}")"; shift
+      node "$SCRIPTS/tella.mjs" pull "$d/raw" "$@" ;;
+    *) die "usage: vid tella list | vid tella pull <name> <videoId> [--raw] [--4k]" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- prep
+cmd_prep() {
+  local d; d="$(project_dir "${1:-}")"; shift
+  local input="" keep=0 noise="-35" min="0.4"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --keep-silence) keep=1 ;;
+      --noise) noise="$2"; shift ;;
+      --min) min="$2"; shift ;;
+      *) input="$1" ;;
+    esac
+    shift
+  done
+  if [[ -z "$input" ]]; then
+    # newest video in raw/
+    input="$(ls -t "$d"/raw/*.{mp4,MP4,mov,MOV,webm,mkv} 2>/dev/null | head -1 || true)"
+    [[ -n "$input" ]] || die "no footage in $d/raw — run vid tella pull, or pass a file path"
+  fi
+  [[ -f "$input" ]] || die "file not found: $input"
+  local w h; w="$(node -p "require('$d/meta.json').width")"; h="$(node -p "require('$d/meta.json').height")"
+
+  bold "1/3 Normalizing $(basename "$input") -> H.264 30fps, voice cleanup + leveling"
+  # highpass removes rumble, afftdn removes steady hiss, loudnorm evens the voice.
+  # Scale+pad keeps the source's framing inside the project's canvas.
+  ffmpeg -hide_banner -loglevel error -stats -y -i "$input" \
+    -vf "fps=30,scale=w=$w:h=$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2:black,setsar=1" \
+    -af "highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11" \
+    -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p \
+    -c:a aac -b:a 192k -ar 48000 -movflags +faststart \
+    "$d/raw/_normalized.mp4"
+
+  if (( keep )); then
+    mv "$d/raw/_normalized.mp4" "$d/assets/edit.mp4"
+  else
+    bold "2/3 Cutting silences (quieter than ${noise}dB for ${min}s+)"
+    node "$SCRIPTS/silence-cut.mjs" "$d/raw/_normalized.mp4" "$d/assets/edit.mp4" --noise "$noise" --min "$min"
+    rm -f "$d/raw/_normalized.mp4"
+  fi
+
+  bold "3/3 Extracting voice track"
+  ffmpeg -hide_banner -loglevel error -y -i "$d/assets/edit.mp4" -vn -c:a pcm_s16le -ar 48000 "$d/assets/voice.wav"
+  local dur; dur="$(duration "$d/assets/edit.mp4")"
+  node -e "
+    const fs=require('fs'),p='$d/index.html';
+    fs.writeFileSync(p, fs.readFileSync(p,'utf8').replace(/(id=\"(?:root|face-video|face-audio)\"[^>]*?data-duration=\")[0-9.]+/g,'\$1'+(+'$dur').toFixed(3)).replace(/const DUR = [0-9.]+/,'const DUR = '+(+'$dur').toFixed(3)));
+  "
+  green "assets/edit.mp4 ready ($(printf '%.1f' "$dur")s). index.html durations updated."
+  echo "Next: vid transcribe $(basename "$d")"
+}
+
+cmd_transcribe() {
+  local d; d="$(project_dir "${1:-}")"
+  [[ -f "$d/assets/edit.mp4" ]] || die "run vid prep first"
+  (cd "$d" && npx --yes hyperframes transcribe assets/edit.mp4 --model small.en --json)
+  # The CLI writes the transcript next to the project; normalize its name.
+  local out; out="$(ls -t "$d"/*.json "$d"/assets/*.json 2>/dev/null | grep -v -e meta.json -e hyperframes.json -e transcript.json | head -1 || true)"
+  [[ -n "$out" ]] && mv "$out" "$d/assets/transcript.json"
+  [[ -f "$d/assets/transcript.json" ]] || die "transcript not found — check the output above"
+  green "assets/transcript.json ready (word-level timings for captions and scene cues)"
+}
+
+# ---------------------------------------------------------------- music
+cmd_music() {
+  local d; d="$(project_dir "${1:-}")"
+  local src="${2:-}"
+  [[ -f "$src" ]] || die "usage: vid music <name> <downloaded-track.mp3|wav>"
+  ffmpeg -hide_banner -loglevel error -y -i "$src" -vn -c:a aac -b:a 256k -ar 48000 "$d/assets/music.m4a"
+  printf 'source: %s\nimported: %s\n' "$(basename "$src")" "$(date)" > "$d/assets/music.LICENSE.txt"
+  green "assets/music.m4a ready ($(printf '%.1f' "$(duration "$d/assets/music.m4a")")s). It is mixed in by vid finish."
+}
+
+# ---------------------------------------------------------------- hyperframes
+cmd_preview() { local d; d="$(project_dir "${1:-}")"; cd "$d" && npx --yes hyperframes preview; }
+cmd_lint()    { local d; d="$(project_dir "${1:-}")"; cd "$d" && npx --yes hyperframes lint; }
+
+cmd_render() {
+  local d; d="$(project_dir "${1:-}")"
+  local q="${2:-standard}"
+  [[ "$q" =~ ^(draft|standard|high)$ ]] || die "quality must be draft, standard or high"
+  cd "$d"
+  npx --yes hyperframes lint
+  npx --yes hyperframes render --quality "$q" --output "renders/$q.mp4"
+  green "renders/$q.mp4 ready"
+}
+
+cmd_frames() {
+  local d; d="$(project_dir "${1:-}")"; shift
+  [[ $# -gt 0 ]] || die "usage: vid frames <name> <seconds> [seconds…]"
+  local src; src="$(ls -t "$d"/renders/*.mp4 2>/dev/null | head -1 || true)"
+  [[ -n "$src" ]] || die "no render yet — run vid render $(basename "$d") draft"
+  mkdir -p "$d/renders/frames"
+  for t in "$@"; do
+    ffmpeg -hide_banner -loglevel error -y -ss "$t" -i "$src" -frames:v 1 -q:v 2 "$d/renders/frames/t$t.png"
+    echo "renders/frames/t$t.png"
+  done
+}
+
+# ---------------------------------------------------------------- finish
+cmd_finish() {
+  local d; d="$(project_dir "${1:-}")"; shift
+  local name; name="$(basename "$d")"
+  local music_db="-18" duck=1 lufs="-14"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --music-db) music_db="$2"; shift ;;
+      --no-duck) duck=0 ;;
+      --lufs) lufs="$2"; shift ;;
+      *) die "unknown option $1" ;;
+    esac
+    shift
+  done
+  local video
+  video="$(ls -t "$d"/renders/{high,standard}.mp4 2>/dev/null | head -1 || true)"
+  [[ -n "$video" ]] || video="$(ls -t "$d"/renders/*.mp4 2>/dev/null | head -1 || true)"
+  [[ -n "$video" ]] || die "no render found — run vid render $name"
+  local out="$d/exports/$name.mp4"
+  local vdur; vdur="$(duration "$video")"
+  local fade_out; fade_out="$(node -p "Math.max(0, $vdur - 2.5).toFixed(2)")"
+
+  if [[ -f "$d/assets/music.m4a" ]]; then
+    bold "Mixing music under voice ($( ((duck)) && echo 'auto-ducking' || echo 'flat'), music at ${music_db}dB)"
+    local music_chain="[1:a]volume=${music_db}dB,afade=t=in:d=1.5,afade=t=out:st=${fade_out}:d=2.5,apad[m]"
+    local mix
+    if (( duck )); then
+      # Voice drives a compressor on the music: music dips while you talk.
+      mix="[0:a]asplit=2[v][key];${music_chain};[m][key]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=400[md];[v][md]amix=inputs=2:duration=first:normalize=0,loudnorm=I=${lufs}:TP=-1:LRA=11[a]"
+    else
+      mix="${music_chain};[0:a][m]amix=inputs=2:duration=first:normalize=0,loudnorm=I=${lufs}:TP=-1:LRA=11[a]"
+    fi
+    ffmpeg -hide_banner -loglevel error -stats -y -i "$video" -stream_loop -1 -i "$d/assets/music.m4a" \
+      -filter_complex "$mix" -map 0:v -map "[a]" \
+      -c:v copy -c:a aac -b:a 256k -ar 48000 -shortest -movflags +faststart "$out"
+  else
+    bold "No music found — normalizing voice only"
+    ffmpeg -hide_banner -loglevel error -stats -y -i "$video" \
+      -af "loudnorm=I=${lufs}:TP=-1:LRA=11" -c:v copy -c:a aac -b:a 256k -ar 48000 -movflags +faststart "$out"
+  fi
+
+  # Thumbnail: the most "interesting" frame from the first 30% of the video.
+  ffmpeg -hide_banner -loglevel error -y -t "$(node -p "Math.max(3, $vdur*0.3)")" -i "$out" \
+    -vf "thumbnail=150" -frames:v 1 -q:v 2 "$d/exports/$name-thumb.jpg"
+  green "Done: exports/$name.mp4 ($(printf '%.1f' "$(duration "$out")")s) + exports/$name-thumb.jpg"
+}
+
+CMD="${1:-help}"; shift || true
+case "$CMD" in
+  help|-h|--help) cmd_help ;;
+  setup) cmd_setup ;;
+  doctor) cmd_doctor ;;
+  new) cmd_new "$@" ;;
+  tella) cmd_tella "$@" ;;
+  prep) cmd_prep "$@" ;;
+  transcribe) cmd_transcribe "$@" ;;
+  music) cmd_music "$@" ;;
+  preview) cmd_preview "$@" ;;
+  lint) cmd_lint "$@" ;;
+  render) cmd_render "$@" ;;
+  frames) cmd_frames "$@" ;;
+  finish) cmd_finish "$@" ;;
+  *) die "unknown command '$CMD' — run vid help" ;;
+esac

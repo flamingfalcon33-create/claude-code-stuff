@@ -1,0 +1,4 @@
+.DS_Store
+
+# Separate git clone (Nate Herk's HyperFrames kit, ~GBs of media) — used by video-editor, not versioned here
+hyperframes-student-kit/
