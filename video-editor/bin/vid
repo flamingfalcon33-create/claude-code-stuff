@@ -73,6 +73,7 @@ PODCAST FORMAT (landscape two-shot -> YouTube episode + vertical reels)
   vid podcast frame <name> [sec]  Preview reel framing -> renders/layout.png
   vid podcast youtube <name>      Remove cuts.json ranges -> exports/<name>-youtube.mp4
   vid podcast reels <name> [id…]  Split-screen captioned reels -> exports/<name>-reel-<id>.mp4
+  vid podcast verify <name>       Listen-back check: what's heard at every cut + all reel captions
 
 6. FINISH (FFmpeg)
   vid finish <name> [--music-db -18] [--no-duck] [--lufs -14]

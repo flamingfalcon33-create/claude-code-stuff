@@ -10,4 +10,4 @@ Video pipeline: Tella (record) → FFmpeg (prep) → HyperFrames (motion graphic
 - Time everything from `assets/transcript.json` (edited time).
 - Show the user a live preview (`vid preview`) before any render. Look at frames (`vid frames`) before calling a render done.
 - Only download Epidemic Sound tracks through the user's own account and MCP connection.
-- Commit project HTML, JSON and BRIEF.md after each step. Media is gitignored.
+- The GitHub repo is PUBLIC. `projects/*` is gitignored because it holds client conversations. Commit tools, skills and lessons only, and keep client names out of them.

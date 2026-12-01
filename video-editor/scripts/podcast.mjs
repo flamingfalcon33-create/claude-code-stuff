@@ -7,6 +7,7 @@
 //   node podcast.mjs scan    <projectDir> [n]         contact sheet of n frames across the video -> renders/scan.png
 //   node podcast.mjs frame   <projectDir> [sec]       preview the split-screen framing -> renders/layout.png
 //   node podcast.mjs youtube <projectDir>             apply cuts.json -> exports/<name>-youtube.mp4
+//   node podcast.mjs verify  <projectDir>             re-transcribe the export, print text around every cut + reel captions
 //   node podcast.mjs reels   <projectDir> [id…]       build + render reels.json -> exports/<name>-reel-<id>.mp4
 //
 // All times are in seconds on assets/edit.mp4 (the output of `vid prep`).
@@ -81,7 +82,24 @@ function words() {
   need(P("assets", "transcript.json"), "run vid transcribe first");
   const t = readJSON(P("assets", "transcript.json"));
   const list = Array.isArray(t) ? t : t.words;
-  return list.map((w) => ({ text: (w.text ?? w.word).trim(), start: +w.start, end: +w.end })).filter((w) => w.text);
+  let ws = list.map((w) => ({ text: (w.text ?? w.word).trim(), start: +w.start, end: +w.end })).filter((w) => w.text);
+  // Caption fixes for words Whisper misheard, kept in podcast.json so they
+  // survive re-renders: { "start": 844.5, "end": 845.2, "text": "two-bed condo" }
+  // replaces every word that starts inside [start, end] with the new text,
+  // spread evenly over the same time span.
+  for (const f of readJSON(P("podcast.json"), {}).transcriptFixes || []) {
+    const hit = ws.filter((w) => w.start >= f.start && w.start <= f.end);
+    if (!hit.length) {
+      console.warn(`  warning: transcript fix "${f.text}" matched no words at ${f.start}-${f.end}`);
+      continue;
+    }
+    const s = hit[0].start, e = hit.at(-1).end;
+    const parts = f.text.split(/\s+/).filter(Boolean);
+    const step = (e - s) / parts.length;
+    const repl = parts.map((text, i) => ({ text, start: s + i * step, end: s + (i + 1) * step }));
+    ws = [...ws.filter((w) => w.start < f.start), ...repl, ...ws.filter((w) => w.start > f.end)];
+  }
+  return ws;
 }
 
 function cmdScript() {
@@ -108,7 +126,9 @@ function cmdScript() {
 // Cut points are snapped to the middle of the nearest gap between words, so a
 // cut never clips half a word even if cuts.json/reels.json times are rough.
 let gapCache;
-function snap(t) {
+// dir: "near" (default), "down" (never later than t: reel ends, so the next
+// speaker's first word never leaks in), "up" (never earlier than t: reel starts).
+function snap(t, dir = "near") {
   if (!gapCache) {
     gapCache = [];
     if (existsSync(P("assets", "transcript.json"))) {
@@ -118,13 +138,21 @@ function snap(t) {
     }
   }
   let nearest = null;
-  for (const g of gapCache) if (nearest === null || Math.abs(g - t) < Math.abs(nearest - t)) nearest = g;
+  for (const g of gapCache) {
+    // 0.35s slack: Whisper often stretches a word's end into the following
+    // pause, so a strict "never later" rule chopped real last words ("me", "music").
+    if (dir === "down" && g > t + 0.35) continue;
+    if (dir === "up" && g < t - 0.05) continue;
+    if (nearest === null || Math.abs(g - t) < Math.abs(nearest - t)) nearest = g;
+  }
   return nearest !== null && Math.abs(nearest - t) < 0.6 ? nearest : t;
 }
 function cuts() {
   return readJSON(P("cuts.json"), [])
     .filter((c) => c.end > c.start)
-    .map((c) => [snap(+c.start), snap(+c.end)])
+    // "exact": true skips snapping — for spots where Whisper's word timings are
+    // off and the cut times were checked by ear or by re-transcribing a window.
+    .map((c) => (c.exact ? [+c.start, +c.end] : [snap(+c.start), snap(+c.end)]))
     .filter(([s, e]) => e > s)
     .sort((a, b) => a[0] - b[0]);
 }
@@ -357,7 +385,7 @@ function cmdReels(only) {
 
   for (const r of reels) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(r.id)) throw new Error(`reel id "${r.id}" must be kebab-case`);
-    const segs = subtract(snap(+r.start), snap(+r.end), cutList);
+    const segs = subtract(snap(+r.start, "up"), snap(+r.end, "down"), cutList);
     const dur = segs.reduce((a, [s, e]) => a + e - s, 0);
     console.log(`\n== reel ${r.id}: ${fmt(r.start)}-${fmt(r.end)} -> ${dur.toFixed(1)}s${segs.length > 1 ? ` (${segs.length - 1} cut(s) applied)` : ""}`);
     const rd = P("reels", r.id);
@@ -373,7 +401,13 @@ function cmdReels(only) {
 
     // 2. Captions: words inside the kept segments, re-timed to reel time.
     const ws = allWords
-      .map((w) => ({ ...w, start: mapTime(w.start, segs), end: mapTime(w.end, segs) }))
+      // A word that starts inside a kept segment stays in the captions even if
+      // Whisper's end time runs past the cut (it often does); clamp its end.
+      .map((w) => {
+        const seg = segs.find(([s, e]) => w.start >= s && w.start <= e);
+        if (!seg) return { ...w, start: null, end: null };
+        return { ...w, start: mapTime(w.start, segs), end: mapTime(Math.min(w.end, seg[1]), segs) };
+      })
       .filter((w) => w.start !== null && w.end !== null && w.end > w.start);
     const groups = groupWords(ws, cfg.captions.maxWords);
 
@@ -399,8 +433,48 @@ function cmdReels(only) {
   }
 }
 
+// Listen-back check. Whisper's word timings can drift by seconds in noisy
+// stretches, so a cut that looks right on paper can miss. This re-transcribes
+// the finished YouTube export and prints what is actually heard around every
+// cut, plus each reel's full caption text, for a human/Claude to read.
+function cmdVerify() {
+  const yt = P("exports", `${NAME}-youtube.mp4`);
+  need(yt, "run vid podcast youtube first");
+  const { dur } = probe(EDIT);
+  const segs = subtract(0, dur, cuts());
+  const joins = [];
+  let acc = 0;
+  for (let i = 0; i < segs.length - 1; i++) {
+    acc += segs[i][1] - segs[i][0];
+    joins.push(acc);
+  }
+  const tmp = P("renders", "verify");
+  mkdirSync(tmp, { recursive: true });
+  const wav = join(tmp, "youtube.wav");
+  ffmpeg(["-i", yt, "-vn", "-ac", "1", "-ar", "16000", wav], { quiet: true });
+  rmSync(join(tmp, "transcript.json"), { force: true });
+  console.log("Re-transcribing the YouTube export to check every cut…");
+  spawnSync("npx", ["--yes", "hyperframes", "transcribe", wav, "--model", "small.en", "--json"], { encoding: "utf8", maxBuffer: 256 << 20 });
+  need(join(tmp, "transcript.json"), "transcription of the export failed");
+  const heard = readJSON(join(tmp, "transcript.json"));
+  console.log(`\n== YouTube: what you hear around each of the ${joins.length} cut(s) (| marks the cut)`);
+  joins.forEach((t, i) => {
+    const before = heard.filter((w) => w.start >= t - 6 && w.start < t).map((w) => w.text).join(" ");
+    const after = heard.filter((w) => w.start >= t && w.start < t + 6).map((w) => w.text).join(" ");
+    console.log(`  ${i + 1}. [${fmt(t)}] …${before} | ${after}…`);
+  });
+  console.log("\n== Reel captions (check for misheard words; fix with transcriptFixes in podcast.json)");
+  for (const r of readJSON(P("reels.json"), []).filter((r) => r.end > r.start)) {
+    const f = P("reels", r.id, "index.html");
+    if (!existsSync(f)) continue;
+    const text = [...readFileSync(f, "utf8").matchAll(/<div class="cap"[^>]*>(.*?)<\/div>/g)].map((m) => m[1].replace(/<[^>]+>/g, "")).join(" ");
+    console.log(`  ${r.id}: ${text}`);
+  }
+}
+
 try {
   if (cmd === "init") cmdInit();
+  else if (cmd === "verify") cmdVerify();
   else if (cmd === "script") cmdScript();
   else if (cmd === "frame") cmdFrame(rest[0]);
   else if (cmd === "scan") cmdScan(rest[0]);

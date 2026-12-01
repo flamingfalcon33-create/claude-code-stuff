@@ -55,7 +55,7 @@ Read `assets/transcript.txt` in full (in chunks for long episodes). Propose cuts
 
 Be conservative. This is minimal editing, so leave ordinary "um"s and the natural back-and-forth alone. Wait for the user to approve or edit the list, then write `cuts.json` (`[{ "start", "end", "reason" }]`). Times can be rough, because cut points snap to the nearest gap between words. Then:
 - `bin/vid podcast youtube <name>` → `exports/<name>-youtube.mp4` (−14 LUFS) + thumbnail candidate.
-- Spot-check the audio around 2–3 cuts with `bin/vid frames`, or by playing the file.
+- Run `bin/vid podcast verify <name>`, which re-transcribes the finished export, and read what's actually heard at EVERY cut. Whisper's word timings can drift by seconds in noisy stretches, so a cut can miss its words. If one does, re-transcribe a small window of `assets/edit.mp4` around it (ffmpeg `-ss <t-5> -t 20`, then `npx hyperframes transcribe`) to get true times, and set that cut with `"exact": true` in cuts.json.
 
 ## 5. Reels
 Pick 3–8 moments, each 20–60s, that:
@@ -65,6 +65,7 @@ Pick 3–8 moments, each 20–60s, that:
 
 Propose a table: `id | start–end | first line | why it works | hook text (≤8 words)`. After approval, write `reels.json` (`[{ "id": "01-kebab-name", "start", "end", "hook" }]`). Cuts from `cuts.json` inside a reel are applied automatically.
 - `bin/vid podcast reels <name>` (or `… reels <name> 01-id` for just one) → `exports/<name>-reel-<id>.mp4`.
+- Read every reel's caption text (also printed by `podcast verify`). Fix misheard words with `transcriptFixes` in podcast.json (`{start, end, text}`), not by editing transcript.json. Make sure no reel ends on a stray word from the next speaker; reel ends snap backwards to a word gap.
 - Verify each reel: pull 3 frames (start, middle, end) from the export with ffmpeg and READ them. Check that faces aren't cropped, captions are readable and not covering a mouth, and the hook isn't over a face.
 
 ## Style knobs (`podcast.json`)
@@ -74,4 +75,4 @@ Propose a table: `id | start–end | first line | why it works | hook text (≤8
 After a style change, re-run `podcast reels`. It's fast because FFmpeg does the cropping and HyperFrames only draws the text.
 
 ## Done
-Report the export paths and durations, and the list of cuts made. Commit the project's `podcast.json`, `cuts.json`, `reels.json`, `BRIEF.md` (media is gitignored).
+Report the export paths and durations, and the list of cuts made. Don't commit project folders: the repo is public and they hold client conversations. Commit only tool, skill and lesson changes.

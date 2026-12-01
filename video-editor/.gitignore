@@ -23,3 +23,8 @@ projects/*/assets/*.mp3
 MOTION_PHILOSOPHY.md
 projects/*/reels/*/assets/
 projects/*/reels/*/renders/
+
+# The GitHub repo is PUBLIC. Project folders hold client conversations
+# (transcripts, cut notes, captions), so they stay on this Mac only.
+projects/*
+!projects/.gitkeep
