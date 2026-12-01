@@ -49,6 +49,9 @@ SETUP
                                   Export from Tella and download into the project
 
 3. CLEAN IT UP (FFmpeg)
+  vid join <name> [--ignore-rotation]
+                                  Phone footage (iPhone HDR, several parts): join all raw/ videos
+                                  in recording order, HDR->SDR, 30fps -> raw/episode.mp4
   vid prep <name> [file] [--keep-silence] [--noise -35] [--min 0.4]
                                   Normalize, level the voice, cut dead air -> assets/edit.mp4
   vid transcribe <name>           Word-level transcript -> assets/transcript.json
@@ -234,7 +237,8 @@ cmd_prep() {
   done
   if [[ -z "$input" ]]; then
     # newest video in raw/
-    input="$(ls -t "$d"/raw/*.{mp4,MP4,mov,MOV,webm,mkv} 2>/dev/null | head -1 || true)"
+    if [[ -f "$d/raw/episode.mp4" ]]; then input="$d/raw/episode.mp4"
+    else input="$(ls -t "$d"/raw/*.{mp4,MP4,mov,MOV,webm,mkv} 2>/dev/null | head -1 || true)"; fi
     [[ -n "$input" ]] || die "no footage in $d/raw — run vid tella pull, or pass a file path"
   fi
   [[ -f "$input" ]] || die "file not found: $input"
@@ -243,7 +247,7 @@ cmd_prep() {
   bold "1/3 Normalizing $(basename "$input") -> H.264 30fps, voice cleanup + leveling"
   # highpass removes rumble, afftdn removes steady hiss, loudnorm evens the voice.
   # Scale+pad keeps the source's framing inside the project's canvas.
-  ffmpeg -hide_banner -loglevel error -stats -y -i "$input" \
+  ffmpeg -hide_banner -loglevel error -stats -y -i "$input" -map 0:v:0 -map 0:a:0 \
     -vf "fps=30,scale=w=$w:h=$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2:black,setsar=1" \
     -af "highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11" \
     -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p \
@@ -376,6 +380,7 @@ case "$CMD" in
   new) cmd_new "$@" ;;
   tella) cmd_tella "$@" ;;
   prep) cmd_prep "$@" ;;
+  join) d="$(project_dir "${1:-}")"; shift; node "$SCRIPTS/join.mjs" "$d" "$@" ;;
   transcribe) cmd_transcribe "$@" ;;
   music) cmd_music "$@" ;;
   preview) cmd_preview "$@" ;;

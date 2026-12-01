@@ -24,6 +24,7 @@ Also record preferences the user states ("I like 2-word captions", "always keep 
 ## 1. Ingest
 - Ask where the file is if you don't know. If it's in Tella, use `bin/vid tella pull`.
 - `bin/vid new <name>` (16:9, because the YouTube version stays landscape), then copy the file into `projects/<name>/raw/`.
+- Phone footage, or several parts of one conversation: `bin/vid join <name>` → `raw/episode.mp4`. This puts the parts in recording order and fixes HDR and stray audio tracks. Check the scan: if anything is sideways, re-run with `--ignore-rotation`.
 - `bin/vid prep <name> --min 1.0`. This only trims pauses longer than 1s, which keeps the conversation feeling natural. Car audio is noisy: if nothing gets cut, retry with `--noise -30`.
 - Run `bin/vid transcribe <name>` in the background. It takes a while for long episodes. Use `--model medium.en` if `small.en` mishears a lot (road noise, two voices). Skim the transcript for garbage before going on.
 - `bin/vid podcast init <name>` and `bin/vid podcast script <name>` → `assets/transcript.txt` (timestamped lines).
