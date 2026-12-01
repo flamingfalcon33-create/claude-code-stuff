@@ -51,7 +51,10 @@ const DEFAULT_CONFIG = {
   // zoom = 1 uses the full source height; 1.3 punches in 30%.
   top: { label: "me", cx: 0.25, cy: 0.5, zoom: 1.0 },
   bottom: { label: "guest", cx: 0.75, cy: 0.5, zoom: 1.0 },
+  // House style (user's choice, 2026-12-01): reels are plain split-screen,
+  // no captions and no headline. Set show: true to turn either back on.
   captions: {
+    show: false,
     font: "Montserrat",
     size: 66,
     color: "#FFFFFF",
@@ -59,7 +62,7 @@ const DEFAULT_CONFIG = {
     maxWords: 3,
     uppercase: true,
   },
-  hook: { show: true, seconds: 0 }, // seconds: 0 = keep the hook on screen for the whole reel
+  hook: { show: false, seconds: 0 }, // seconds: 0 = keep the hook on screen for the whole reel
   divider: { height: 6, color: "#000000" },
   exportLufs: -14,
 };
@@ -305,6 +308,7 @@ const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, 
 
 function reelHTML({ id, dur, groups, hook, cfg }) {
   const c = cfg.captions;
+  if (!c.show) groups = [];
   const caps = groups
     .map((g, gi) => `        <div class="cap" id="g${gi}">${g.words.map((w, wi) => `<span class="w" id="g${gi}w${wi}">${esc(c.uppercase ? w.text.toUpperCase() : w.text)}</span>`).join(" ")}</div>`)
     .join("\n");
@@ -388,6 +392,21 @@ function cmdReels(only) {
     const segs = subtract(snap(+r.start, "up"), snap(+r.end, "down"), cutList);
     const dur = segs.reduce((a, [s, e]) => a + e - s, 0);
     console.log(`\n== reel ${r.id}: ${fmt(r.start)}-${fmt(r.end)} -> ${dur.toFixed(1)}s${segs.length > 1 ? ` (${segs.length - 1} cut(s) applied)` : ""}`);
+    const out = P("exports", `${NAME}-reel-${r.id}.mp4`);
+
+    // No text on screen: FFmpeg does the whole reel in one pass (seconds, not
+    // minutes): cut, stack the two people, draw the divider, level the audio.
+    if (!cfg.captions.show && !(cfg.hook.show && r.hook)) {
+      const dh = cfg.divider.height;
+      const div = dh > 0 ? `,drawbox=x=0:y=${960 - dh / 2}:w=1080:h=${dh}:color=${cfg.divider.color.replace("#", "0x")}:t=fill` : "";
+      withFilterScript(segmentFilter(segs, "v", "a") + ";" + stackFilter(src, cfg, "v", "vs0") + `;[vs0]null${div}[vs];[a]loudnorm=I=${cfg.exportLufs}:TP=-1:LRA=11[an]`, (script) =>
+        ffmpeg(["-i", EDIT, "-/filter_complex", script, "-map", "[vs]", "-map", "[an]",
+          "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-r", "30",
+          "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", out]),
+      );
+      console.log(`-> exports/${NAME}-reel-${r.id}.mp4 (${dur.toFixed(1)}s, no text)`);
+      continue;
+    }
     const rd = P("reels", r.id);
     mkdirSync(join(rd, "assets"), { recursive: true });
     mkdirSync(join(rd, "renders"), { recursive: true });
@@ -427,7 +446,6 @@ function cmdReels(only) {
       console.error((render.stdout + render.stderr).slice(-3000));
       throw new Error(`render failed for reel ${r.id}`);
     }
-    const out = P("exports", `${NAME}-reel-${r.id}.mp4`);
     ffmpeg(["-i", join(rd, "renders", "reel.mp4"), "-af", `loudnorm=I=${cfg.exportLufs}:TP=-1:LRA=11`, "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", out], { quiet: true });
     console.log(`-> exports/${NAME}-reel-${r.id}.mp4 (${dur.toFixed(1)}s, ${groups.length} caption groups)`);
   }

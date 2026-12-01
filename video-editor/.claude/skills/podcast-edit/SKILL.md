@@ -47,30 +47,27 @@ Also record preferences the user states ("I like 2-word captions", "always keep 
 - Re-run `frame` until both faces are centered with headroom. Check a second timestamp too, because people lean in cars.
 
 ## 4. YouTube cut
-Read `assets/transcript.txt` in full (in chunks for long episodes). Propose cuts as a table: `start–end | quote | reason`. Good reasons:
-- false starts, stumbles, "wait, let me say that again"
-- long tangents that go nowhere, dead air, eating or driving chatter ("turn left here")
-- things the user would regret: factually wrong claims, unkind remarks about named people, private info (addresses, phone numbers, money details, client names)
-- "dumb moments" in the user's words: rambling, contradicting themselves, weak takes they'd cut. Flag these as suggestions, not decisions.
-
-Be conservative. This is minimal editing, so leave ordinary "um"s and the natural back-and-forth alone. Wait for the user to approve or edit the list, then write `cuts.json` (`[{ "start", "end", "reason" }]`). Times can be rough, because cut points snap to the nearest gap between words. Then:
+House style (see LESSONS.md): **keep the humour. Minimal cuts only.** Read `assets/transcript.txt` in full.
+- **Cut long dead silences only:** pauses over ~2.5s, found with `ffmpeg … silencedetect` on `assets/voice.wav` (Whisper gaps are unreliable). Use `"exact": true` with times inside the detected silence. Keep a pause that's part of a joke's timing.
+- **Cut "bad agent" moments only:** the user says something factually wrong, or sounds unsure about real-estate knowledge (prices, process, a listing's details). Use common sense and be conservative. Mess-ups, wrong turns, rambling, false starts and unprofessional jokes all STAY.
+- Never cut while someone is talking, except for a bad-agent moment.
+- Then do it, and report two lists: **Cut** (time, quote, reason) and **Considered but kept** (time, quote, why it might matter). The user reviews the pattern afterwards; no pre-approval is needed for this light style.
 - `bin/vid podcast youtube <name>` → `exports/<name>-youtube.mp4` (−14 LUFS) + thumbnail candidate.
-- Run `bin/vid podcast verify <name>`, which re-transcribes the finished export, and read what's actually heard at EVERY cut. Whisper's word timings can drift by seconds in noisy stretches, so a cut can miss its words. If one does, re-transcribe a small window of `assets/edit.mp4` around it (ffmpeg `-ss <t-5> -t 20`, then `npx hyperframes transcribe`) to get true times, and set that cut with `"exact": true` in cuts.json.
+- Run `bin/vid podcast verify <name>`, which re-transcribes the finished export, and read what's actually heard at EVERY cut. If a cut missed, re-transcribe a small window of `assets/edit.mp4` around it to get true times, and set it with `"exact": true`.
 
 ## 5. Reels
-Pick 3–8 moments, each 20–60s, that:
-- start strong (first sentence makes sense with no context: a claim, a question, a story opener)
-- have a payoff (punchline, insight, strong opinion) and end right after it
-- avoid inside jokes that need earlier context
+Plain split-screen: you on top, the guest on the bottom, **no captions, no headline** (house style). They exist for the format and as ready-made options. Pick 5–8 moments, 25–75s each:
+- one idea or one funny exchange, which makes sense with no earlier context
+- include the joke's setup (e.g. start at the question that leads to the funny answer)
+- mix useful real-estate moments with the funny ones; the user likes options
 
-Propose a table: `id | start–end | first line | why it works | hook text (≤8 words)`. After approval, write `reels.json` (`[{ "id": "01-kebab-name", "start", "end", "hook" }]`). Cuts from `cuts.json` inside a reel are applied automatically.
-- `bin/vid podcast reels <name>` (or `… reels <name> 01-id` for just one) → `exports/<name>-reel-<id>.mp4`.
-- Read every reel's caption text (also printed by `podcast verify`). Fix misheard words with `transcriptFixes` in podcast.json (`{start, end, text}`), not by editing transcript.json. Make sure no reel ends on a stray word from the next speaker; reel ends snap backwards to a word gap.
-- Verify each reel: pull 3 frames (start, middle, end) from the export with ffmpeg and READ them. Check that faces aren't cropped, captions are readable and not covering a mouth, and the hook isn't over a face.
+Write `reels.json` (`[{ "id": "01-kebab-name", "start", "end" }]`). Cuts inside a reel are applied automatically. Reel ends snap backwards to a word gap, starts forwards.
+- `bin/vid podcast reels <name>` (or `… reels <name> 01-id`) → `exports/<name>-reel-<id>.mp4`. With no text this is a single FFmpeg pass per reel.
+- Verify each reel: pull 3 frames (start, middle, end) and READ them, checking faces aren't cropped. Check each reel starts and ends on a clean sentence. Re-transcribe the reel if unsure.
 
 ## Style knobs (`podcast.json`)
-- `captions`: `font`, `size` (66), `color`, `highlight` (active word, default yellow), `maxWords` per caption (3), `uppercase`.
-- `hook.show` (true/false), `hook.seconds` (0 = whole reel, e.g. 4 = only the first 4s).
+- `captions.show` (default false). When on: `font`, `size` (66), `color`, `highlight` (active word), `maxWords` per caption (3), `uppercase`.
+- `hook.show` (default false) shows the reel's `hook` text at the top; `hook.seconds` (0 = whole reel).
 - `divider.height` / `divider.color`: the line between the two halves.
 After a style change, re-run `podcast reels`. It's fast because FFmpeg does the cropping and HyperFrames only draws the text.
 
