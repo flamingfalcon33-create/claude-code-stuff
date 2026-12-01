@@ -65,6 +65,15 @@ Write `reels.json` (`[{ "id": "01-kebab-name", "start", "end" }]`). Cuts inside 
 - `bin/vid podcast reels <name>` (or `… reels <name> 01-id`) → `exports/<name>-reel-<id>.mp4`. With no text this is a single FFmpeg pass per reel.
 - Verify each reel: pull 3 frames (start, middle, end) and READ them, checking faces aren't cropped. Check each reel starts and ends on a clean sentence. Re-transcribe the reel if unsure.
 
+### 5b. Highlight reel (`00-highlights`, every episode)
+
+This is a trailer for the full episode: 60s or less, fast cuts, and the goofiest and most useful bits in one plain split-screen reel. There are no captions, text or effects.
+- Pick 6–9 bits. Open on a funny moment, put the real-estate value (advice, market facts) in the middle, and end on a comic button.
+- Every clip starts and ends on a full sentence. Never chop a phrase, and keep a joke's setup.
+- Add it to `reels.json` as `{"id": "00-highlights", "clips": [[start,end], …]}` (play order). Use `[start,end,"exact"]` where you have fixed a time by ear or with a loudness scan.
+- Render with `vid podcast reels <name> 00-highlights`, then check it with `vid podcast verify <name> reels 00-highlights`. Read every join: each side must be a whole sentence. Fix any join that isn't, and re-render.
+- In the hand-off, list each bit with its time and why it made the cut.
+
 ## Style knobs (`podcast.json`)
 - `captions.show` (default false). When on: `font`, `size` (66), `color`, `highlight` (active word), `maxWords` per caption (3), `uppercase`.
 - `hook.show` (default false) shows the reel's `hook` text at the top; `hook.seconds` (0 = whole reel).

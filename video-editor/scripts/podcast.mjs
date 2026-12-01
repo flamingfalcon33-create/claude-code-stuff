@@ -377,9 +377,20 @@ ${showHook ? `      tl.fromTo("#hook", { opacity: 0, y: -20 }, { opacity: 1, y: 
 `;
 }
 
+// A reel is one stretch (start/end) or, for a highlight/trailer reel, a list of
+// clips [[start,end],…] played in the order given. Every clip boundary snaps to
+// a word gap (starts forward, ends backward) so no phrase is chopped. A clip
+// written [start, end, "exact"] skips snapping (times checked by ear or by
+// re-transcribing that window, where the main transcript's timing is off).
+function reelSegs(r, cutList) {
+  const ranges = r.clips?.length ? r.clips : [[r.start, r.end]];
+  return ranges.flatMap(([s, e, x]) =>
+    x === "exact" ? subtract(+s, +e, cutList) : subtract(snap(+s, "up"), snap(+e, "down"), cutList));
+}
+
 function cmdReels(only) {
   need(EDIT, "run vid prep first");
-  const reels = readJSON(P("reels.json"), []).filter((r) => r.end > r.start && (!only.length || only.includes(r.id)));
+  const reels = readJSON(P("reels.json"), []).filter((r) => (r.clips?.length || r.end > r.start) && (!only.length || only.includes(r.id)));
   if (!reels.length) throw new Error("no reels to build — add entries to reels.json (start/end in seconds, from assets/transcript.txt)");
   const src = probe(EDIT);
   const cfg = config();
@@ -389,9 +400,10 @@ function cmdReels(only) {
 
   for (const r of reels) {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(r.id)) throw new Error(`reel id "${r.id}" must be kebab-case`);
-    const segs = subtract(snap(+r.start, "up"), snap(+r.end, "down"), cutList);
+    const segs = reelSegs(r, cutList);
     const dur = segs.reduce((a, [s, e]) => a + e - s, 0);
-    console.log(`\n== reel ${r.id}: ${fmt(r.start)}-${fmt(r.end)} -> ${dur.toFixed(1)}s${segs.length > 1 ? ` (${segs.length - 1} cut(s) applied)` : ""}`);
+    const span = r.clips?.length ? `${r.clips.length} clips` : `${fmt(r.start)}-${fmt(r.end)}`;
+    console.log(`\n== reel ${r.id}: ${span} -> ${dur.toFixed(1)}s${segs.length > 1 ? ` (${segs.length - 1} join(s))` : ""}`);
     const out = P("exports", `${NAME}-reel-${r.id}.mp4`);
 
     // No text on screen: FFmpeg does the whole reel in one pass (seconds, not
@@ -456,6 +468,14 @@ function cmdReels(only) {
 // the finished YouTube export and prints what is actually heard around every
 // cut, plus each reel's full caption text, for a human/Claude to read.
 function cmdVerify() {
+  // `verify reels [id…]` skips the (slow) YouTube check and only checks reels.
+  const reelsOnly = rest[0] === "reels";
+  const tmp = P("renders", "verify");
+  mkdirSync(tmp, { recursive: true });
+  if (!reelsOnly) verifyYoutube(tmp);
+  verifyReels(tmp, reelsOnly ? rest.slice(1) : []);
+}
+function verifyYoutube(tmp) {
   const yt = P("exports", `${NAME}-youtube.mp4`);
   need(yt, "run vid podcast youtube first");
   const { dur } = probe(EDIT);
@@ -466,8 +486,6 @@ function cmdVerify() {
     acc += segs[i][1] - segs[i][0];
     joins.push(acc);
   }
-  const tmp = P("renders", "verify");
-  mkdirSync(tmp, { recursive: true });
   const wav = join(tmp, "youtube.wav");
   ffmpeg(["-i", yt, "-vn", "-ac", "1", "-ar", "16000", wav], { quiet: true });
   rmSync(join(tmp, "transcript.json"), { force: true });
@@ -481,12 +499,27 @@ function cmdVerify() {
     const after = heard.filter((w) => w.start >= t && w.start < t + 6).map((w) => w.text).join(" ");
     console.log(`  ${i + 1}. [${fmt(t)}] …${before} | ${after}…`);
   });
-  console.log("\n== Reel captions (check for misheard words; fix with transcriptFixes in podcast.json)");
-  for (const r of readJSON(P("reels.json"), []).filter((r) => r.end > r.start)) {
-    const f = P("reels", r.id, "index.html");
+}
+function verifyReels(tmp, only) {
+  // Reels: re-transcribe each export and print its first words, last words and
+  // what is heard around every join (highlight reels have many).
+  console.log("\n== Reels: what you hear at the start, at each join (|) and at the end");
+  for (const r of readJSON(P("reels.json"), []).filter((r) => (r.clips?.length || r.end > r.start) && (!only.length || only.includes(r.id)))) {
+    const f = P("exports", `${NAME}-reel-${r.id}.mp4`);
     if (!existsSync(f)) continue;
-    const text = [...readFileSync(f, "utf8").matchAll(/<div class="cap"[^>]*>(.*?)<\/div>/g)].map((m) => m[1].replace(/<[^>]+>/g, "")).join(" ");
-    console.log(`  ${r.id}: ${text}`);
+    const segs = reelSegs(r, cuts());
+    const w = join(tmp, `reel-${r.id}.wav`);
+    ffmpeg(["-i", f, "-vn", "-ac", "1", "-ar", "16000", w], { quiet: true });
+    rmSync(join(tmp, "transcript.json"), { force: true });
+    spawnSync("npx", ["--yes", "hyperframes", "transcribe", w, "--model", "small.en", "--json"], { encoding: "utf8", maxBuffer: 256 << 20 });
+    if (!existsSync(join(tmp, "transcript.json"))) { console.log(`  ${r.id}: transcription failed`); continue; }
+    const h = readJSON(join(tmp, "transcript.json"));
+    const say = (a, b) => h.filter((x) => x.start >= a && x.start < b).map((x) => x.text).join(" ");
+    const total = segs.reduce((a, [s, e]) => a + e - s, 0);
+    console.log(`  ${r.id} (${total.toFixed(1)}s)\n    start: ${say(0, 4)}…`);
+    let t = 0;
+    segs.slice(0, -1).forEach(([s, e], i) => { t += e - s; console.log(`    ${i + 1}. [${t.toFixed(1)}s] …${say(t - 4, t)} | ${say(t, t + 4)}…`); });
+    console.log(`    end: …${say(total - 4, total + 1)}`);
   }
 }
 
